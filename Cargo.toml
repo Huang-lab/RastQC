@@ -2,7 +2,7 @@
 name = "rastqc"
 version = "0.2.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.85.1"
 description = "RastQC - A fast quality control tool for high throughput sequence data, written in Rust"
 license = "MIT"
 repository = "https://github.com/Huang-lab/RastQC"
@@ -20,20 +20,22 @@ clap = { version = "4", features = ["derive"] }
 # build (no cmake or C zlib needed, unlike the zlib-ng backend).
 flate2 = { version = "1.1.9", default-features = false, features = ["zlib-rs"] }
 bzip2 = "0.5"
-noodles = { version = "0.88", features = ["bam", "sam", "bgzf", "csi", "fastq"] }
+noodles = { version = "0.88", features = ["bam", "sam", "bgzf"] }
 rayon = "1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
-base64 = "0.22"
 anyhow = "1"
-serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "fs"] }
-crossbeam = "0.8"
+crossbeam-channel = "0.5"
 memchr = "2"
 aho-corasick = "1"
 tiny_http = "0.12"
 open = "5"
-hdf5 = { version = "0.8", optional = true }
+# `hdf5-metno` is the maintained fork of the `hdf5` crate. The original's build
+# script (hdf5-sys 0.8) rejects any HDF5 newer than 1.12 with "Invalid H5_VERSION",
+# which locks Fast5 builds out of every current HDF5 (1.14 and 2.x). Renaming the
+# package back to `hdf5` keeps `use hdf5::...` in the source and the `hdf5`
+# feature name that `cfg(feature = "hdf5")` keys on.
+hdf5 = { package = "hdf5-metno", version = "0.15", optional = true }
 arrow = { version = "53", optional = true, default-features = false, features = ["ipc"] }
 
 [features]

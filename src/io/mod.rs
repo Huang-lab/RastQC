@@ -3,11 +3,14 @@ pub mod block;
 pub mod colorspace;
 mod fast5;
 mod fasta;
-pub(crate) mod fastq;
+mod fastq;
 mod pod5;
 
-use anyhow::{bail, Result};
-use std::io::{self, BufRead};
+use anyhow::{bail, Context, Result};
+use bzip2::read::BzDecoder;
+use flate2::read::MultiGzDecoder;
+use std::fs::File;
+use std::io::{self, BufRead, Read};
 use std::path::Path;
 
 /// Generous but bounded per-line cap for text-format readers (FASTQ/FASTA).
@@ -49,7 +52,7 @@ fn read_line_bounded_with_limit<R: BufRead + ?Sized>(
             let available = reader.fill_buf()?;
             if available.is_empty() {
                 (true, 0)
-            } else if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+            } else if let Some(pos) = memchr::memchr(b'\n', available) {
                 scratch.extend_from_slice(&available[..=pos]);
                 (true, pos + 1)
             } else {
@@ -76,6 +79,44 @@ fn read_line_bounded_with_limit<R: BufRead + ?Sized>(
     let n = s.len();
     buf.push_str(s);
     Ok(n)
+}
+
+/// Open `path` and wrap it in the decompressor its extension implies.
+///
+/// Shared by every reader of plain-or-compressed text (the FASTQ per-record
+/// and block readers, and FASTA) so they all infer compression the same way.
+///
+/// `MultiGzDecoder` (not `GzDecoder`) is required so that multi-member gzip
+/// streams are fully decoded. Large FASTQs compressed with pigz/bgzip (or any
+/// chunked gzip) are concatenations of many gzip members; `GzDecoder` stops
+/// silently after the first member, which truncated large inputs to ~20k
+/// reads. See issue #3.
+pub(crate) fn open_decompressed(path: &Path) -> Result<Box<dyn Read + Send>> {
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+
+    let file = File::open(path).with_context(|| format!("Cannot open file: {}", path.display()))?;
+
+    Ok(if name.ends_with(".gz") {
+        Box::new(MultiGzDecoder::new(file))
+    } else if name.ends_with(".bz2") {
+        Box::new(BzDecoder::new(file))
+    } else {
+        Box::new(file)
+    })
+}
+
+/// Whether `e` says a compressed stream ended early (a truncated download or
+/// an interrupted copy) rather than failing for some other reason.
+///
+/// The decoders report this either as `UnexpectedEof` or as an error of
+/// another kind whose message says "unexpected end of file". Readers treat
+/// both as the end of the input and analyze the records that did arrive.
+pub(crate) fn is_truncated_stream(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::UnexpectedEof || e.to_string().contains("unexpected end of file")
 }
 
 #[cfg(test)]
@@ -161,6 +202,23 @@ mod read_line_bounded_tests {
     }
 }
 
+/// Fixtures shared by the readers' tests.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::io::Write;
+
+    /// A gzip FASTQ of `records` reads cut at 60% of its compressed length,
+    /// the way an interrupted download leaves it.
+    pub(crate) fn truncated_gzip_fastq(records: usize) -> Vec<u8> {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        for i in 0..records {
+            write!(encoder, "@r{i}\nACGTACGTAC\n+\nIIIIIIIIII\n").unwrap();
+        }
+        let full = encoder.finish().unwrap();
+        full[..full.len() * 6 / 10].to_vec()
+    }
+}
+
 /// A single sequence record
 #[derive(Debug, Clone)]
 pub struct Sequence {
@@ -198,27 +256,6 @@ impl Sequence {
 
     pub fn len(&self) -> usize {
         self.sequence.len()
-    }
-
-    #[allow(dead_code)]
-    pub fn gc_percent(&self) -> f64 {
-        if self.sequence.is_empty() {
-            return 0.0;
-        }
-        let gc = self
-            .sequence
-            .iter()
-            .filter(|&&b| b == b'G' || b == b'C' || b == b'g' || b == b'c')
-            .count();
-        let valid = self
-            .sequence
-            .iter()
-            .filter(|&&b| b != b'N' && b != b'n')
-            .count();
-        if valid == 0 {
-            return 0.0;
-        }
-        (gc as f64 / valid as f64) * 100.0
     }
 }
 

@@ -36,8 +36,6 @@ pub struct KmerContent {
 pub struct KmerResult {
     pub sequence: String,
     pub count: u64,
-    #[allow(dead_code)]
-    pub obs_exp_overall: f64,
     pub obs_exp_max: f64,
     pub max_position: String,
     pub pvalue_log10: f64,
@@ -63,10 +61,6 @@ impl KmerContent {
 impl QCModule for KmerContent {
     fn name(&self) -> &str {
         "Kmer Content"
-    }
-
-    fn key(&self) -> &str {
-        "kmer"
     }
 
     /// The 1-in-`SAMPLING_RATE` sampling below counts off `self.total_sequences`,
@@ -143,7 +137,6 @@ impl QCModule for KmerContent {
         }
 
         self.groups = BaseGroup::make_groups(self.max_length);
-        let _ng = self.groups.len();
 
         let total_possible: f64 = 4.0_f64.powi(self.kmer_size as i32);
         let total_kmers: u64 = self.total_kmer_counts.iter().sum();
@@ -159,7 +152,6 @@ impl QCModule for KmerContent {
             }
 
             let expected_prop = info.count as f64 / total_kmers as f64;
-            let obs_exp_overall = expected_prop * total_possible;
 
             // Find max obs/exp per group
             let mut max_obs_exp = 0.0_f64;
@@ -216,7 +208,6 @@ impl QCModule for KmerContent {
                 results.push(KmerResult {
                     sequence: String::from_utf8_lossy(kmer_seq).to_string(),
                     count: info.count,
-                    obs_exp_overall,
                     obs_exp_max: max_obs_exp,
                     max_position: max_group_label,
                     pvalue_log10,
@@ -278,10 +269,6 @@ impl QCModule for KmerContent {
         }
         out.push_str(">>END_MODULE\n");
         out
-    }
-
-    fn svg_chart(&self) -> String {
-        String::new()
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {

@@ -1,3 +1,4 @@
+use super::chart::{polyline, Plot};
 use super::{format_pct_label, BaseGroup, QCModule, QCResult};
 use crate::config::FastQCConfig;
 use crate::io::Sequence;
@@ -37,10 +38,6 @@ impl NContent {
 impl QCModule for NContent {
     fn name(&self) -> &str {
         "Per base N content"
-    }
-
-    fn key(&self) -> &str {
-        "n_content"
     }
 
     fn process_sequence(&mut self, seq: &Sequence) {
@@ -120,14 +117,7 @@ impl QCModule for NContent {
             return String::new();
         }
 
-        let width = 800.0_f64;
-        let height = 400.0_f64;
-        let ml = 60.0;
-        let mr = 20.0;
-        let mt = 30.0;
-        let mb = 80.0;
-        let pw = width - ml - mr;
-        let ph = height - mt - mb;
+        let plot = Plot::new(60.0, 80.0);
         let n = self.groups.len();
 
         let max_pct = self
@@ -137,77 +127,24 @@ impl QCModule for NContent {
             .fold(0.0_f64, f64::max)
             .max(1.0);
 
-        let mut svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}" font-family="Arial, sans-serif" font-size="11">"##,
-            width, height
+        let mut svg = plot.open();
+        polyline(
+            &mut svg,
+            self.percentages
+                .iter()
+                .enumerate()
+                .map(|(i, &pct)| (plot.slot_x(i, n), plot.y(pct / max_pct))),
+            r##"stroke="#ff0000" stroke-width="1.5""##,
         );
-
-        svg.push_str(r##"<polyline points=""##);
-        for (i, &pct) in self.percentages.iter().enumerate() {
-            let x = ml + (i as f64 + 0.5) / n as f64 * pw;
-            let y = mt + ph * (1.0 - pct / max_pct);
-            if i > 0 {
-                svg.push(' ');
-            }
-            svg.push_str(&format!("{:.1},{:.1}", x, y));
-        }
-        svg.push_str(r##"" fill="none" stroke="#ff0000" stroke-width="1.5" />"##);
-
-        svg.push_str(&format!(
-            r##"<line x1="{ml}" y1="{mt}" x2="{ml}" y2="{}" stroke="black" />"##,
-            mt + ph
-        ));
-        svg.push_str(&format!(
-            r##"<line x1="{ml}" y1="{}" x2="{}" y2="{}" stroke="black" />"##,
-            mt + ph,
-            ml + pw,
-            mt + ph
-        ));
-
-        // Y-axis ticks
-        let y_steps = 5;
-        for i in 0..=y_steps {
-            let frac = i as f64 / y_steps as f64;
-            let val = max_pct * frac;
-            let y = mt + ph * (1.0 - frac);
-            svg.push_str(&format!(
-                r##"<text x="{}" y="{}" text-anchor="end" dominant-baseline="middle" font-size="10">{}</text>"##,
-                ml - 5.0, y, format_pct_label(val)
-            ));
-        }
-
-        // X-axis tick labels
-        let step = (n / 15).max(1);
-        for i in (0..n).step_by(step) {
-            let x = ml + (i as f64 + 0.5) / n as f64 * pw;
-            let y = mt + ph + 15.0;
-            svg.push_str(&format!(
-                r##"<text x="{x}" y="{y}" text-anchor="end" transform="rotate(-45 {x} {y})" font-size="9">{}</text>"##,
-                self.groups[i].label()
-            ));
-        }
-
-        svg.push_str(&format!(
-            r##"<text x="{}" y="18" text-anchor="middle" font-size="13" font-weight="bold">N content across all bases</text>"##,
-            width / 2.0
-        ));
-
-        // Y axis label
-        svg.push_str(&format!(
-            r##"<text x="15" y="{}" text-anchor="middle" transform="rotate(-90 15 {})" font-size="11">% N</text>"##,
-            mt + ph / 2.0,
-            mt + ph / 2.0
-        ));
-
-        // X axis label
-        svg.push_str(&format!(
-            r##"<text x="{}" y="{}" text-anchor="middle" font-size="11">Position in read (bp)</text>"##,
-            ml + pw / 2.0,
-            height - 5.0
-        ));
-
-        svg.push_str("</svg>");
-        svg
+        plot.axes(&mut svg);
+        plot.y_ticks(&mut svg, max_pct, format_pct_label);
+        plot.slot_labels(&mut svg, n, 15, |i| self.groups[i].label());
+        plot.finish(
+            svg,
+            "N content across all bases",
+            "% N",
+            "Position in read (bp)",
+        )
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {

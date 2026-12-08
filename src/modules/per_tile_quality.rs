@@ -1,3 +1,4 @@
+use super::chart::Plot;
 use super::{BaseGroup, QCModule, QCResult};
 use crate::config::FastQCConfig;
 use crate::io::Sequence;
@@ -62,10 +63,6 @@ impl PerTileQuality {
 impl QCModule for PerTileQuality {
     fn name(&self) -> &str {
         "Per tile sequence quality"
-    }
-
-    fn key(&self) -> &str {
-        "tile"
     }
 
     /// Sampling ("process all first 10000, then 10%") and the `max_tiles`
@@ -224,33 +221,23 @@ impl QCModule for PerTileQuality {
             return String::new();
         }
 
-        let width = 800.0_f64;
-        let height = 400.0_f64;
-        let margin_left = 80.0;
-        let margin_right = 20.0;
-        let margin_top = 30.0;
-        let margin_bottom = 80.0;
-        let plot_w = width - margin_left - margin_right;
-        let plot_h = height - margin_top - margin_bottom;
+        let plot = Plot::new(80.0, 80.0);
 
         let n_tiles = self.tile_ids.len();
         let n_groups = self.groups.len();
 
-        let cell_w = plot_w / n_groups as f64;
-        let cell_h = plot_h / n_tiles as f64;
+        let cell_w = plot.width / n_groups as f64;
+        let cell_h = plot.height / n_tiles as f64;
 
         let max_dev = self.max_deviation.max(1.0);
 
-        let mut svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}" font-family="Arial, sans-serif" font-size="10">"##,
-            width, height
-        );
+        let mut svg = plot.open();
 
         // Heatmap cells
         for (ti, row) in self.normalized.iter().enumerate() {
             for (gi, &dev) in row.iter().enumerate() {
-                let x = margin_left + gi as f64 * cell_w;
-                let y = margin_top + ti as f64 * cell_h;
+                let x = plot.left + gi as f64 * cell_w;
+                let y = plot.top + ti as f64 * cell_h;
 
                 // Color: blue (negative = bad) to white (0) to red (positive deviation not typical)
                 // Actually in FastQC: red = below average (bad), blue = above average
@@ -281,46 +268,21 @@ impl QCModule for PerTileQuality {
         // Y-axis tick labels (tile IDs, show subset)
         let tile_step = (n_tiles / 10).max(1);
         for ti in (0..n_tiles).step_by(tile_step) {
-            let y = margin_top + ti as f64 * cell_h + cell_h / 2.0;
+            let y = plot.top + ti as f64 * cell_h + cell_h / 2.0;
             svg.push_str(&format!(
                 r##"<text x="{}" y="{}" text-anchor="end" dominant-baseline="middle" font-size="9">{}</text>"##,
-                margin_left - 5.0, y, self.tile_ids[ti]
+                plot.left - 5.0, y, self.tile_ids[ti]
             ));
         }
 
         // X-axis tick labels (base positions, show subset)
         let x_step = (n_groups / 15).max(1);
         for gi in (0..n_groups).step_by(x_step) {
-            let x = margin_left + gi as f64 * cell_w + cell_w / 2.0;
-            let y = margin_top + plot_h + 15.0;
-            svg.push_str(&format!(
-                r##"<text x="{x}" y="{y}" text-anchor="end" transform="rotate(-45 {x} {y})" font-size="9">{}</text>"##,
-                self.groups[gi].label()
-            ));
+            let x = plot.left + gi as f64 * cell_w + cell_w / 2.0;
+            plot.x_tick_rotated(&mut svg, x, self.groups[gi].label());
         }
 
-        // Title
-        svg.push_str(&format!(
-            r##"<text x="{}" y="18" text-anchor="middle" font-size="13" font-weight="bold">Quality per tile</text>"##,
-            width / 2.0
-        ));
-
-        // Y axis label
-        svg.push_str(&format!(
-            r##"<text x="15" y="{}" text-anchor="middle" transform="rotate(-90 15 {})" font-size="11">Tile</text>"##,
-            margin_top + plot_h / 2.0,
-            margin_top + plot_h / 2.0
-        ));
-
-        // X axis label
-        svg.push_str(&format!(
-            r##"<text x="{}" y="{}" text-anchor="middle" font-size="11">Position in read (bp)</text>"##,
-            margin_left + plot_w / 2.0,
-            height - 5.0
-        ));
-
-        svg.push_str("</svg>");
-        svg
+        plot.finish(svg, "Quality per tile", "Tile", "Position in read (bp)")
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {

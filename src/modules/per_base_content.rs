@@ -1,3 +1,4 @@
+use super::chart::{polyline, Plot};
 use super::{BaseGroup, QCModule, QCResult};
 use crate::config::FastQCConfig;
 use crate::io::Sequence;
@@ -72,10 +73,6 @@ impl PerBaseContent {
 impl QCModule for PerBaseContent {
     fn name(&self) -> &str {
         "Per base sequence content"
-    }
-
-    fn key(&self) -> &str {
-        "sequence"
     }
 
     fn process_sequence(&mut self, seq: &Sequence) {
@@ -177,20 +174,10 @@ impl QCModule for PerBaseContent {
             return String::new();
         }
 
-        let width = 800.0_f64;
-        let height = 400.0_f64;
-        let ml = 60.0;
-        let mr = 20.0;
-        let mt = 30.0;
-        let mb = 80.0;
-        let pw = width - ml - mr;
-        let ph = height - mt - mb;
+        let plot = Plot::new(60.0, 80.0);
         let n = self.groups.len();
 
-        let mut svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}" font-family="Arial, sans-serif" font-size="11">"##,
-            width, height
-        );
+        let mut svg = plot.open();
 
         // Lines for each base
         let colors = [
@@ -201,56 +188,27 @@ impl QCModule for PerBaseContent {
         ];
 
         for &(color, data, _label) in &colors {
-            svg.push_str(r##"<polyline points=""##);
-            for (i, &val) in data.iter().enumerate() {
-                let x = ml + (i as f64 + 0.5) / n as f64 * pw;
-                let y = mt + ph * (1.0 - val / 100.0);
-                if i > 0 {
-                    svg.push(' ');
-                }
-                svg.push_str(&format!("{:.1},{:.1}", x, y));
-            }
-            svg.push_str(&format!(
-                r##"" fill="none" stroke="{}" stroke-width="1.5" />"##,
-                color
-            ));
+            polyline(
+                &mut svg,
+                data.iter()
+                    .enumerate()
+                    .map(|(i, &val)| (plot.slot_x(i, n), plot.y(val / 100.0))),
+                &format!(r##"stroke="{color}" stroke-width="1.5""##),
+            );
         }
 
-        // Axes
-        svg.push_str(&format!(
-            r##"<line x1="{ml}" y1="{mt}" x2="{ml}" y2="{}" stroke="black" />"##,
-            mt + ph
-        ));
-        svg.push_str(&format!(
-            r##"<line x1="{ml}" y1="{}" x2="{}" y2="{}" stroke="black" />"##,
-            mt + ph,
-            ml + pw,
-            mt + ph
-        ));
+        plot.axes(&mut svg);
 
         // Y axis tick labels
         for v in (0..=100).step_by(20) {
-            let y = mt + ph * (1.0 - v as f64 / 100.0);
-            svg.push_str(&format!(
-                r##"<text x="{}" y="{}" text-anchor="end" dominant-baseline="middle" font-size="10">{}%</text>"##,
-                ml - 5.0, y, v
-            ));
+            plot.y_tick(&mut svg, plot.y(v as f64 / 100.0), format!("{v}%"));
         }
 
-        // X-axis tick labels
-        let step = (n / 15).max(1);
-        for i in (0..n).step_by(step) {
-            let x = ml + (i as f64 + 0.5) / n as f64 * pw;
-            let y = mt + ph + 15.0;
-            svg.push_str(&format!(
-                r##"<text x="{x}" y="{y}" text-anchor="end" transform="rotate(-45 {x} {y})" font-size="9">{}</text>"##,
-                self.groups[i].label()
-            ));
-        }
+        plot.slot_labels(&mut svg, n, 15, |i| self.groups[i].label());
 
         // Legend
-        let legend_x = ml + pw - 120.0;
-        let legend_y = mt + 10.0;
+        let legend_x = plot.right() - 120.0;
+        let legend_y = plot.top + 10.0;
         for (i, &(color, _, label)) in colors.iter().enumerate() {
             let y = legend_y + i as f64 * 15.0;
             svg.push_str(&format!(
@@ -269,28 +227,12 @@ impl QCModule for PerBaseContent {
             ));
         }
 
-        // Title
-        svg.push_str(&format!(
-            r##"<text x="{}" y="18" text-anchor="middle" font-size="13" font-weight="bold">Sequence content across all bases</text>"##,
-            width / 2.0
-        ));
-
-        // Y axis label
-        svg.push_str(&format!(
-            r##"<text x="15" y="{}" text-anchor="middle" transform="rotate(-90 15 {})" font-size="11">Percentage (%)</text>"##,
-            mt + ph / 2.0,
-            mt + ph / 2.0
-        ));
-
-        // X axis label
-        svg.push_str(&format!(
-            r##"<text x="{}" y="{}" text-anchor="middle" font-size="11">Position in read (bp)</text>"##,
-            ml + pw / 2.0,
-            height - 5.0
-        ));
-
-        svg.push_str("</svg>");
-        svg
+        plot.finish(
+            svg,
+            "Sequence content across all bases",
+            "Percentage (%)",
+            "Position in read (bp)",
+        )
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {

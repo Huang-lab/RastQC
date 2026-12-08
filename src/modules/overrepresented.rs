@@ -139,10 +139,6 @@ impl QCModule for OverrepresentedSeqs {
         "Overrepresented sequences"
     }
 
-    fn key(&self) -> &str {
-        "overrepresented"
-    }
-
     fn wants_all_reads(&self) -> bool {
         true
     }
@@ -257,11 +253,6 @@ impl QCModule for OverrepresentedSeqs {
         }
         out.push_str(">>END_MODULE\n");
         out
-    }
-
-    fn svg_chart(&self) -> String {
-        // This module uses a table, not a chart
-        String::new()
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {

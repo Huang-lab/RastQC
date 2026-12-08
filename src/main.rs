@@ -18,8 +18,8 @@ use config::FastQCConfig;
 use io::SequenceReader;
 use modules::{ModuleFactory, QCResult};
 use report::{
-    generate_html_report, generate_multiqc_json, generate_summary_html, generate_summary_tsv,
-    generate_summary_txt, generate_text_data, write_zip_archive,
+    format_count, generate_html_report, generate_multiqc_json, generate_summary_html,
+    generate_summary_tsv, generate_summary_txt, generate_text_data, write_zip_archive,
 };
 
 /// Per-file result summary used for the multi-file overview.
@@ -520,16 +520,6 @@ fn summary_status_line(summary: &FileSummary) -> String {
         parts.push(format!("{} FAIL", fail));
     }
     parts.join(", ")
-}
-
-fn format_count(n: u64) -> String {
-    if n >= 1_000_000 {
-        format!("{:.1}M", n as f64 / 1_000_000.0)
-    } else if n >= 1_000 {
-        format!("{:.1}K", n as f64 / 1_000.0)
-    } else {
-        format!("{}", n)
-    }
 }
 
 fn print_final_tally(summaries: &[FileSummary], total_files: usize, elapsed: f64, show_time: bool) {

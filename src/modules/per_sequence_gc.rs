@@ -1,3 +1,4 @@
+use super::chart::{polyline, Plot};
 use super::{format_count_label, QCModule, QCResult};
 use crate::config::FastQCConfig;
 use crate::io::Sequence;
@@ -90,10 +91,6 @@ impl QCModule for PerSequenceGC {
         "Per sequence GC content"
     }
 
-    fn key(&self) -> &str {
-        "gc_sequence"
-    }
-
     fn process_sequence(&mut self, seq: &Sequence) {
         if seq.sequence.is_empty() {
             return;
@@ -150,9 +147,9 @@ impl QCModule for PerSequenceGC {
         // Find firstMode (index of maximum count)
         let mut first_mode: usize = 0;
         let mut mode_count = 0.0_f64;
-        for i in 0..=100 {
-            if self.gc_distribution[i] > mode_count {
-                mode_count = self.gc_distribution[i];
+        for (i, &count) in self.gc_distribution.iter().enumerate() {
+            if count > mode_count {
+                mode_count = count;
                 first_mode = i;
             }
         }
@@ -172,8 +169,8 @@ impl QCModule for PerSequenceGC {
 
         // Walk right from firstMode
         let mut fell_off_top = true;
-        for i in (first_mode + 1)..=100 {
-            if self.gc_distribution[i] > threshold {
+        for (i, &count) in self.gc_distribution.iter().enumerate().skip(first_mode + 1) {
+            if count > threshold {
                 mode_sum += i as f64;
                 mode_duplicates += 1;
             } else {
@@ -205,9 +202,9 @@ impl QCModule for PerSequenceGC {
 
         // Calculate standard deviation (Bessel's correction: divide by n-1)
         let mut variance_sum = 0.0_f64;
-        for i in 0..=100 {
+        for (i, &count) in self.gc_distribution.iter().enumerate() {
             let diff = i as f64 - mode;
-            variance_sum += diff * diff * self.gc_distribution[i];
+            variance_sum += diff * diff * count;
         }
         let stdev = (variance_sum / (total - 1.0).max(1.0)).sqrt();
 
@@ -216,9 +213,9 @@ impl QCModule for PerSequenceGC {
             let two_var = 2.0 * stdev * stdev;
             let norm_factor = 1.0 / (stdev * (2.0 * std::f64::consts::PI).sqrt());
 
-            for i in 0..=100 {
+            for (i, slot) in self.theoretical.iter_mut().enumerate() {
                 let diff = i as f64 - mode;
-                self.theoretical[i] = norm_factor * (-diff * diff / two_var).exp() * total;
+                *slot = norm_factor * (-diff * diff / two_var).exp() * total;
             }
         }
 
@@ -258,22 +255,15 @@ impl QCModule for PerSequenceGC {
             self.result().label()
         );
 
-        for i in 0..=100 {
-            out.push_str(&format!("{}\t{:.1}\n", i, self.gc_distribution[i]));
+        for (i, count) in self.gc_distribution.iter().enumerate() {
+            out.push_str(&format!("{}\t{:.1}\n", i, count));
         }
         out.push_str(">>END_MODULE\n");
         out
     }
 
     fn svg_chart(&self) -> String {
-        let width = 800.0_f64;
-        let height = 400.0_f64;
-        let ml = 60.0;
-        let mr = 20.0;
-        let mt = 30.0;
-        let mb = 50.0;
-        let pw = width - ml - mr;
-        let ph = height - mt - mb;
+        let plot = Plot::new(60.0, 50.0);
 
         let max_count = self
             .gc_distribution
@@ -283,116 +273,72 @@ impl QCModule for PerSequenceGC {
             .fold(0.0_f64, f64::max)
             .max(1.0);
 
-        let mut svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}" font-family="Arial, sans-serif" font-size="11">"##,
-            width, height
-        );
+        let mut svg = plot.open();
 
         // Observed distribution
-        svg.push_str(r##"<polyline points=""##);
-        for i in 0..=100 {
-            let x = ml + i as f64 / 100.0 * pw;
-            let y = mt + ph * (1.0 - self.gc_distribution[i] / max_count);
-            if i > 0 {
-                svg.push(' ');
-            }
-            svg.push_str(&format!("{:.1},{:.1}", x, y));
-        }
-        svg.push_str(r##"" fill="none" stroke="#ff0000" stroke-width="2" />"##);
-
-        // Theoretical distribution
-        svg.push_str(r##"<polyline points=""##);
-        for i in 0..=100 {
-            let x = ml + i as f64 / 100.0 * pw;
-            let y = mt + ph * (1.0 - self.theoretical[i] / max_count);
-            if i > 0 {
-                svg.push(' ');
-            }
-            svg.push_str(&format!("{:.1},{:.1}", x, y));
-        }
-        svg.push_str(
-            r##"" fill="none" stroke="#0000ff" stroke-width="1.5" stroke-dasharray="5,3" />"##,
+        polyline(
+            &mut svg,
+            (0..=100).map(|i| {
+                (
+                    plot.x(i as f64 / 100.0),
+                    plot.y(self.gc_distribution[i] / max_count),
+                )
+            }),
+            r##"stroke="#ff0000" stroke-width="2""##,
         );
 
-        // Axes
-        svg.push_str(&format!(
-            r##"<line x1="{ml}" y1="{mt}" x2="{ml}" y2="{}" stroke="black" />"##,
-            mt + ph
-        ));
-        svg.push_str(&format!(
-            r##"<line x1="{ml}" y1="{}" x2="{}" y2="{}" stroke="black" />"##,
-            mt + ph,
-            ml + pw,
-            mt + ph
-        ));
+        // Theoretical distribution
+        polyline(
+            &mut svg,
+            (0..=100).map(|i| {
+                (
+                    plot.x(i as f64 / 100.0),
+                    plot.y(self.theoretical[i] / max_count),
+                )
+            }),
+            r##"stroke="#0000ff" stroke-width="1.5" stroke-dasharray="5,3""##,
+        );
 
-        // Y-axis ticks
-        let y_steps = 5;
-        for i in 0..=y_steps {
-            let frac = i as f64 / y_steps as f64;
-            let val = max_count * frac;
-            let y = mt + ph * (1.0 - frac);
-            svg.push_str(&format!(
-                r##"<text x="{}" y="{}" text-anchor="end" dominant-baseline="middle" font-size="10">{}</text>"##,
-                ml - 5.0, y, format_count_label(val)
-            ));
-        }
+        plot.axes(&mut svg);
+        plot.y_ticks(&mut svg, max_count, format_count_label);
 
-        // X labels
         for v in (0..=100).step_by(10) {
-            let x = ml + v as f64 / 100.0 * pw;
-            svg.push_str(&format!(
-                r##"<text x="{}" y="{}" text-anchor="middle" font-size="10">{}</text>"##,
-                x,
-                mt + ph + 15.0,
-                v
-            ));
+            plot.x_tick(&mut svg, plot.x(v as f64 / 100.0), v);
         }
 
         // Legend
+        let (legend_x, legend_y) = (plot.right() - 150.0, plot.top);
         svg.push_str(&format!(
             r##"<line x1="{}" y1="{}" x2="{}" y2="{}" stroke="#ff0000" stroke-width="2" />"##,
-            ml + pw - 150.0,
-            mt + 10.0,
-            ml + pw - 135.0,
-            mt + 10.0
+            legend_x,
+            legend_y + 10.0,
+            legend_x + 15.0,
+            legend_y + 10.0
         ));
         svg.push_str(&format!(
             r##"<text x="{}" y="{}" font-size="10">GC count per read</text>"##,
-            ml + pw - 130.0,
-            mt + 14.0
+            legend_x + 20.0,
+            legend_y + 14.0
         ));
         svg.push_str(&format!(
             r##"<line x1="{}" y1="{}" x2="{}" y2="{}" stroke="#0000ff" stroke-width="1.5" stroke-dasharray="5,3" />"##,
-            ml + pw - 150.0, mt + 25.0, ml + pw - 135.0, mt + 25.0
+            legend_x,
+            legend_y + 25.0,
+            legend_x + 15.0,
+            legend_y + 25.0
         ));
         svg.push_str(&format!(
             r##"<text x="{}" y="{}" font-size="10">Theoretical distribution</text>"##,
-            ml + pw - 130.0,
-            mt + 29.0
+            legend_x + 20.0,
+            legend_y + 29.0
         ));
 
-        svg.push_str(&format!(
-            r##"<text x="{}" y="18" text-anchor="middle" font-size="13" font-weight="bold">GC distribution over all sequences</text>"##,
-            width / 2.0
-        ));
-
-        // Y axis label
-        svg.push_str(&format!(
-            r##"<text x="15" y="{}" text-anchor="middle" transform="rotate(-90 15 {})" font-size="11">Count</text>"##,
-            mt + ph / 2.0,
-            mt + ph / 2.0
-        ));
-
-        // X axis label
-        svg.push_str(&format!(
-            r##"<text x="{}" y="{}" text-anchor="middle" font-size="11">Mean GC Content (%)</text>"##,
-            ml + pw / 2.0,
-            height - 5.0
-        ));
-
-        svg.push_str("</svg>");
-        svg
+        plot.finish(
+            svg,
+            "GC distribution over all sequences",
+            "Count",
+            "Mean GC Content (%)",
+        )
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {

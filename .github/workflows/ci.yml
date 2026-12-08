@@ -29,20 +29,67 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
+      # `--locked` builds what `cargo install --locked` users get, and fails
+      # when Cargo.toml and Cargo.lock disagree instead of quietly resolving.
       - name: Check
-        run: cargo check --workspace
+        run: cargo check --locked --workspace
 
       - name: Run unit tests
-        run: cargo test --workspace --bins
+        run: cargo test --locked --workspace --bins
 
       - name: Run integration tests
-        run: cargo test --workspace --tests
+        run: cargo test --locked --workspace --tests
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Format check
         run: cargo fmt --all -- --check
+
+  nanopore:
+    # The Fast5 and POD5 readers sit behind the `nanopore` feature, which links
+    # the system HDF5 library. No job built that feature before, so issue #17
+    # (the old `hdf5-sys` build script panicking on HDF5 2.1.1) went unseen.
+    # Cover both ends of what users have installed: the 1.x library that
+    # distributions still ship, and the 2.x library Homebrew ships. Each job
+    # prints the version it really got, because `ubuntu-latest` moves.
+    #
+    # `target` is deliberately not cached. HDF5 is detected in a build script
+    # that does not rerun when the system library changes, so a restored cache
+    # could hide exactly the version-detection failures this job exists to
+    # catch.
+    name: nanopore (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Install HDF5 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libhdf5-dev
+          dpkg-query -W libhdf5-dev
+
+      - name: Install HDF5 (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install hdf5
+          brew list --versions hdf5
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets --features nanopore -- -D warnings
+
+      - name: Run tests
+        run: cargo test --locked --workspace --features nanopore
 
   scripts:
     name: scripts
@@ -96,5 +143,13 @@ jobs:
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
 
+      # The optional HDF5 and Arrow dependencies raise the floor too
+      # (`hdf5-metno` needs 1.85.1), so check with every feature on. That
+      # links the system HDF5 library.
+      - name: Install HDF5
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libhdf5-dev
+
       - name: Check
-        run: cargo check --workspace --all-targets
+        run: cargo check --locked --workspace --all-targets --all-features

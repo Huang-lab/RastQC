@@ -1,3 +1,4 @@
+use crate::report::{html_escape, VERSION};
 use anyhow::{Context, Result};
 use std::path::Path;
 use tiny_http::{Header, Response, Server, StatusCode};
@@ -134,7 +135,10 @@ fn serve_index(outdir: &Path) -> Response<std::io::Cursor<Vec<u8>>> {
     html.push_str("</div>\n");
 
     html.push_str("<div class=\"footer\">\n");
-    html.push_str("<p>Powered by <strong>RastQC</strong> v0.1.0</p>\n");
+    html.push_str(&format!(
+        "<p>Powered by <strong>RastQC</strong> v{}</p>\n",
+        VERSION
+    ));
     html.push_str("</div>\n");
     html.push_str("</body>\n</html>");
 
@@ -179,13 +183,6 @@ fn serve_file(outdir: &Path, relative: &str) -> Response<std::io::Cursor<Vec<u8>
 
 fn content_type(ct: &str) -> Header {
     Header::from_bytes("Content-Type", ct).unwrap()
-}
-
-fn html_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 
 const INDEX_CSS: &str = r##"
@@ -255,5 +252,23 @@ mod tests {
         assert_eq!(escaped.status_code().0, 404);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn index_page_footer_names_the_manifest_version() {
+        use std::io::Read;
+
+        let dir = std::env::temp_dir().join(format!("rastqc_gui_index_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut body = String::new();
+        serve_index(&dir)
+            .into_reader()
+            .read_to_string(&mut body)
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let marker = format!("RastQC</strong> v{}", env!("CARGO_PKG_VERSION"));
+        assert!(body.contains(&marker), "footer missing {marker:?}");
     }
 }

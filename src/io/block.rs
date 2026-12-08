@@ -104,9 +104,7 @@ impl FastqBlockReader {
                         // A truncated compressed stream still has usable
                         // records ahead of the cut; warn and analyze them
                         // rather than discarding the whole file.
-                        if e.kind() == io::ErrorKind::UnexpectedEof
-                            || e.to_string().contains("unexpected end of file")
-                        {
+                        if super::is_truncated_stream(&e) {
                             eprintln!("Warning: Unexpected end of compressed file. Processing remaining data.");
                             self.eof = true;
                         } else {
@@ -270,7 +268,7 @@ pub(crate) fn header_str(header: &[u8]) -> Result<&str, BlockParseError> {
 /// Used only to size the worker pool, so a rough figure from the head of the
 /// file is enough and a wrong answer costs throughput, never correctness.
 pub fn sample_mean_read_length(path: &std::path::Path) -> Option<usize> {
-    let mut reader = FastqBlockReader::new(super::fastq::open_decompressed(path).ok()?);
+    let mut reader = FastqBlockReader::new(super::open_decompressed(path).ok()?);
     let mut buf = new_block_buffer();
     if !reader.next_block(&mut buf).ok()? {
         return None;
@@ -300,7 +298,7 @@ pub fn sample_mean_read_length(path: &std::path::Path) -> Option<usize> {
 /// line, so those (legacy) files stay on the per-record reader instead of
 /// growing a special case in the hot loop.
 pub fn first_record_is_colorspace(path: &std::path::Path) -> Result<bool> {
-    let mut reader = FastqBlockReader::new(super::fastq::open_decompressed(path)?);
+    let mut reader = FastqBlockReader::new(super::open_decompressed(path)?);
     let mut buf = Vec::new();
     if !reader.next_block(&mut buf)? {
         return Ok(false);
@@ -377,5 +375,33 @@ mod tests {
     #[test]
     fn empty_input_yields_no_blocks() {
         assert!(blocks_of(b"").is_empty());
+    }
+
+    /// A gzip stream cut short (an interrupted download) is not an error: the
+    /// blocks decoded before the cut are still handed out, whichever part of a
+    /// record the cut lands in.
+    #[test]
+    fn truncated_gzip_stream_yields_the_records_before_the_cut() {
+        const TOTAL: usize = 5000;
+        let bytes = crate::io::test_support::truncated_gzip_fastq(TOTAL);
+        let mut reader = FastqBlockReader::new(Box::new(flate2::read::MultiGzDecoder::new(
+            Cursor::new(bytes),
+        )));
+
+        let mut buf = Vec::new();
+        let mut count = 0;
+        while reader
+            .next_block(&mut buf)
+            .expect("truncation must not be an error")
+        {
+            for record in RecordIter::new(&buf) {
+                record.expect("every block holds whole records");
+                count += 1;
+            }
+        }
+        assert!(
+            0 < count && count < TOTAL,
+            "expected a proper subset of the {TOTAL} records, got {count}"
+        );
     }
 }

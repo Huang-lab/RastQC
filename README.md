@@ -31,7 +31,7 @@ Both packages are built from one multi-output Bioconda recipe, which lives in
 ### From source
 
 ```bash
-# Requires Rust 1.85+
+# Requires Rust 1.85.1+
 cargo install --path .
 ```
 
@@ -46,9 +46,19 @@ cargo build --release
 
 ### With Nanopore format support
 
+The Fast5 reader links the system HDF5 library, so install it first.
+For example, `apt install libhdf5-dev` on Debian and Ubuntu, or `brew install hdf5` on macOS.
+Both the 1.x and the 2.x series are supported.
+If the build cannot find the library, set `HDF5_DIR` to its install prefix.
+For example, the EPEL package on RHEL 8 ships no pkg-config file, so use `HDF5_DIR=/usr` there.
+
 ```bash
 cargo build --release --features nanopore
 ```
+
+HDF5 locks every file it opens.
+If opening a Fast5 file fails with "unable to lock file", set `HDF5_USE_FILE_LOCKING=FALSE` and run again.
+This happens on network file systems without locking support, and while another process still has the file open for writing.
 
 ## Quick start
 
@@ -127,12 +137,16 @@ rastqc/
 │   ├── io/
 │   │   ├── mod.rs           # SequenceReader enum (unified format dispatch)
 │   │   ├── fastq.rs         # FASTQ/gz/bz2 streaming reader + stdin
+│   │   ├── block.rs         # Record-aligned block reader and borrowed parsing for the parallel pipeline
+│   │   ├── fasta.rs         # FASTA reader
 │   │   ├── bam.rs           # BAM/SAM reader via noodles
 │   │   ├── colorspace.rs    # SOLiD di-base → basespace decoder
 │   │   ├── fast5.rs         # Oxford Nanopore Fast5 (HDF5) reader
 │   │   └── pod5.rs          # Oxford Nanopore POD5 (Arrow IPC) reader
 │   ├── modules/
 │   │   ├── mod.rs           # QCModule trait, merge support, factory
+│   │   ├── chart.rs         # Shared SVG axes, tick labels, titles and polylines for the charts
+│   │   ├── fasthash.rs      # Fast non-cryptographic hasher for the lookup tables
 │   │   ├── basic_stats.rs   # Sequence count, length, %GC, encoding
 │   │   ├── per_base_quality.rs
 │   │   ├── per_tile_quality.rs
@@ -149,7 +163,7 @@ rastqc/
 │   └── report/
 │       └── mod.rs           # HTML, text, JSON, ZIP, summary generation
 ├── tests/
-│   └── integration_test.rs  # 16 integration tests
+│   └── integration_test.rs  # End-to-end tests of the built binary
 ├── paper/                   # Manuscript, benchmarks, figures
 └── FastQC/                  # Reference FastQC for concordance testing
 ```

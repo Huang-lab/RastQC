@@ -1,3 +1,4 @@
+use super::chart::{polyline, Plot};
 use super::{BaseGroup, PhredEncoding, QCModule, QCResult};
 use crate::config::FastQCConfig;
 use crate::io::Sequence;
@@ -29,8 +30,8 @@ impl QualityCount {
         }
         let target = (self.total as f64 * fraction).ceil() as u64;
         let mut cumulative = 0u64;
-        for i in 0..128 {
-            cumulative += self.counts[i];
+        for (i, &count) in self.counts.iter().enumerate() {
+            cumulative += count;
             if cumulative >= target {
                 return i as f64 - offset as f64;
             }
@@ -52,12 +53,10 @@ impl QualityCount {
     }
 
     fn min_char(&self) -> u8 {
-        for i in 0..128 {
-            if self.counts[i] > 0 {
-                return i as u8;
-            }
-        }
-        255
+        self.counts
+            .iter()
+            .position(|&count| count > 0)
+            .map_or(255, |i| i as u8)
     }
 }
 
@@ -105,10 +104,6 @@ impl PerBaseQuality {
 impl QCModule for PerBaseQuality {
     fn name(&self) -> &str {
         "Per base sequence quality"
-    }
-
-    fn key(&self) -> &str {
-        "quality_base"
     }
 
     fn process_sequence(&mut self, seq: &Sequence) {
@@ -219,58 +214,47 @@ impl QCModule for PerBaseQuality {
             return String::new();
         }
 
-        let width = 800.0_f64;
-        let height = 400.0_f64;
-        let margin_left = 60.0;
-        let margin_right = 20.0;
-        let margin_top = 30.0;
-        let margin_bottom = 80.0;
-        let plot_w = width - margin_left - margin_right;
-        let plot_h = height - margin_top - margin_bottom;
+        let plot = Plot::new(60.0, 80.0);
 
         let n = self.groups.len();
         let max_q: f64 = self.p90.iter().copied().fold(0.0_f64, f64::max).max(40.0);
 
-        let bar_w = plot_w / n as f64;
+        let bar_w = plot.width / n as f64;
+        let y_of = |val: f64| plot.y(val / max_q);
 
-        let mut svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}" font-family="Arial, sans-serif" font-size="11">"##,
-            width, height
-        );
+        let mut svg = plot.open();
 
         // Background quality zones
-        let good_y = margin_top;
-        let good_h = plot_h * (1.0 - 28.0 / max_q);
-        let ok_y = margin_top + good_h;
-        let ok_h = plot_h * ((28.0 - 20.0) / max_q);
+        let good_y = plot.top;
+        let good_h = plot.height * (1.0 - 28.0 / max_q);
+        let ok_y = plot.top + good_h;
+        let ok_h = plot.height * ((28.0 - 20.0) / max_q);
         let bad_y = ok_y + ok_h;
-        let bad_h = plot_h - good_h - ok_h;
+        let bad_h = plot.height - good_h - ok_h;
 
         svg.push_str(&format!(
             r##"<rect x="{}" y="{}" width="{}" height="{}" fill="#e6ffe6" />"##,
-            margin_left, good_y, plot_w, good_h
+            plot.left, good_y, plot.width, good_h
         ));
         svg.push_str(&format!(
             r##"<rect x="{}" y="{}" width="{}" height="{}" fill="#ffffcc" />"##,
-            margin_left, ok_y, plot_w, ok_h
+            plot.left, ok_y, plot.width, ok_h
         ));
         svg.push_str(&format!(
             r##"<rect x="{}" y="{}" width="{}" height="{}" fill="#ffe6e6" />"##,
-            margin_left, bad_y, plot_w, bad_h
+            plot.left, bad_y, plot.width, bad_h
         ));
 
         // Box plots
         for i in 0..n {
-            let x = margin_left + i as f64 * bar_w;
+            let x = plot.left + i as f64 * bar_w;
             let cx = x + bar_w / 2.0;
 
-            let y_fn = |val: f64| -> f64 { margin_top + plot_h * (1.0 - val / max_q) };
-
-            let y_p90 = y_fn(self.p90[i]);
-            let y_uq = y_fn(self.upper_quartiles[i]);
-            let y_med = y_fn(self.medians[i]);
-            let y_lq = y_fn(self.lower_quartiles[i]);
-            let y_p10 = y_fn(self.p10[i]);
+            let y_p90 = y_of(self.p90[i]);
+            let y_uq = y_of(self.upper_quartiles[i]);
+            let y_med = y_of(self.medians[i]);
+            let y_lq = y_of(self.lower_quartiles[i]);
+            let y_p10 = y_of(self.p10[i]);
 
             // Whisker lines
             svg.push_str(&format!(
@@ -319,74 +303,40 @@ impl QCModule for PerBaseQuality {
         }
 
         // Mean line
-        svg.push_str("<polyline points=\"");
-        for i in 0..n {
-            let x = margin_left + i as f64 * bar_w + bar_w / 2.0;
-            let y = margin_top + plot_h * (1.0 - self.means[i] / max_q);
-            if i > 0 {
-                svg.push(' ');
-            }
-            svg.push_str(&format!("{:.1},{:.1}", x, y));
-        }
-        svg.push_str("\" fill=\"none\" stroke=\"#2222ff\" stroke-width=\"1\" />");
+        polyline(
+            &mut svg,
+            (0..n).map(|i| {
+                (
+                    plot.left + i as f64 * bar_w + bar_w / 2.0,
+                    y_of(self.means[i]),
+                )
+            }),
+            r##"stroke="#2222ff" stroke-width="1""##,
+        );
 
-        // Axes
-        svg.push_str(&format!(
-            r##"<line x1="{ml}" y1="{mt}" x2="{ml}" y2="{mb}" stroke="black" stroke-width="1" />"##,
-            ml = margin_left,
-            mt = margin_top,
-            mb = margin_top + plot_h
-        ));
-        svg.push_str(&format!(
-            r##"<line x1="{ml}" y1="{mb}" x2="{mr}" y2="{mb}" stroke="black" stroke-width="1" />"##,
-            ml = margin_left,
-            mr = margin_left + plot_w,
-            mb = margin_top + plot_h
-        ));
+        plot.axes(&mut svg);
 
         // Y-axis labels
         let step = if max_q > 30.0 { 10.0 } else { 5.0 };
         let mut v = 0.0;
         while v <= max_q {
-            let y = margin_top + plot_h * (1.0 - v / max_q);
-            svg.push_str(&format!(
-                r##"<text x="{}" y="{}" text-anchor="end" dominant-baseline="middle" font-size="10">{}</text>"##,
-                margin_left - 5.0, y, v as u32
-            ));
+            plot.y_tick(&mut svg, y_of(v), v as u32);
             v += step;
         }
 
         // X-axis labels (show subset)
         let label_step = (n / 20).max(1);
         for i in (0..n).step_by(label_step) {
-            let x = margin_left + i as f64 * bar_w + bar_w / 2.0;
-            let y = margin_top + plot_h + 15.0;
-            svg.push_str(&format!(
-                r##"<text x="{x}" y="{y}" text-anchor="end" transform="rotate(-45 {x} {y})" font-size="9">{}</text>"##,
-                self.groups[i].label()
-            ));
+            let x = plot.left + i as f64 * bar_w + bar_w / 2.0;
+            plot.x_tick_rotated(&mut svg, x, self.groups[i].label());
         }
 
-        // Title
-        svg.push_str(&format!(
-            r##"<text x="{}" y="18" text-anchor="middle" font-size="13" font-weight="bold">Quality scores across all bases</text>"##,
-            width / 2.0
-        ));
-
-        // Axis labels
-        svg.push_str(&format!(
-            r##"<text x="15" y="{}" text-anchor="middle" transform="rotate(-90 15 {})" font-size="11">Quality Score</text>"##,
-            margin_top + plot_h / 2.0,
-            margin_top + plot_h / 2.0
-        ));
-        svg.push_str(&format!(
-            r##"<text x="{}" y="{}" text-anchor="middle" font-size="11">Position in read (bp)</text>"##,
-            margin_left + plot_w / 2.0,
-            height - 5.0
-        ));
-
-        svg.push_str("</svg>");
-        svg
+        plot.finish(
+            svg,
+            "Quality scores across all bases",
+            "Quality Score",
+            "Position in read (bp)",
+        )
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
