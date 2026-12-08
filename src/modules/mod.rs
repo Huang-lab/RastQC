@@ -1,5 +1,6 @@
 pub mod adapter_content;
 pub mod basic_stats;
+mod chart;
 pub mod duplication;
 mod fasthash;
 pub mod kmer_content;
@@ -52,10 +53,6 @@ pub trait QCModule: Send {
     /// Module name for display
     fn name(&self) -> &str;
 
-    /// Short key for config lookup
-    #[allow(dead_code)]
-    fn key(&self) -> &str;
-
     /// Process one sequence
     fn process_sequence(&mut self, seq: &Sequence);
 
@@ -97,10 +94,14 @@ pub trait QCModule: Send {
     /// Generate tab-separated text data for this module
     fn text_data(&self) -> String;
 
-    /// Generate SVG chart content
-    fn svg_chart(&self) -> String;
+    /// Generate the SVG chart, or an empty string when there is nothing to
+    /// draw. Table-only modules (`has_chart() == false`) keep this default.
+    fn svg_chart(&self) -> String {
+        String::new()
+    }
 
-    /// Whether this module has a chart
+    /// Whether the report shows this module as a chart. Table-only modules
+    /// return `false` and are rendered from `text_data()` instead.
     fn has_chart(&self) -> bool {
         true
     }

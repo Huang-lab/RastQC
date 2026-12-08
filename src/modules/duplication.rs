@@ -1,3 +1,4 @@
+use super::chart::{polyline, Plot};
 use super::fasthash::FxBuildHasher;
 use super::{format_pct_label, QCModule, QCResult};
 use crate::config::FastQCConfig;
@@ -138,10 +139,6 @@ impl QCModule for DuplicationLevel {
         "Sequence Duplication Levels"
     }
 
-    fn key(&self) -> &str {
-        "duplication"
-    }
-
     fn wants_all_reads(&self) -> bool {
         true
     }
@@ -224,13 +221,13 @@ impl QCModule for DuplicationLevel {
 
         // Convert to percentages
         if raw_total > 0.0 {
-            for i in 0..16 {
-                self.total_percentages[i] = self.total_percentages[i] / raw_total * 100.0;
+            for p in &mut self.total_percentages {
+                *p = *p / raw_total * 100.0;
             }
         }
         if dedup_total > 0.0 {
-            for i in 0..16 {
-                self.dedup_percentages[i] = self.dedup_percentages[i] / dedup_total * 100.0;
+            for p in &mut self.dedup_percentages {
+                *p = *p / dedup_total * 100.0;
             }
         }
 
@@ -282,15 +279,8 @@ impl QCModule for DuplicationLevel {
     }
 
     fn svg_chart(&self) -> String {
-        let width = 800.0_f64;
-        let height = 400.0_f64;
-        let ml = 60.0;
-        let mr = 20.0;
-        let mt = 30.0;
-        let mb = 80.0;
-        let pw = width - ml - mr;
-        let ph = height - mt - mb;
-        let n = 16;
+        let plot = Plot::new(60.0, 80.0);
+        let n = BIN_LABELS.len();
 
         let max_pct = self
             .total_percentages
@@ -299,78 +289,27 @@ impl QCModule for DuplicationLevel {
             .fold(0.0_f64, f64::max)
             .max(1.0);
 
-        let mut svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}" font-family="Arial, sans-serif" font-size="11">"##,
-            width, height
+        let mut svg = plot.open();
+        polyline(
+            &mut svg,
+            self.total_percentages
+                .iter()
+                .enumerate()
+                .map(|(i, &pct)| (plot.slot_x(i, n), plot.y(pct / max_pct))),
+            r##"stroke="#0000ff" stroke-width="2""##,
         );
-
-        // Total line (blue)
-        svg.push_str(r##"<polyline points=""##);
-        for i in 0..n {
-            let x = ml + (i as f64 + 0.5) / n as f64 * pw;
-            let y = mt + ph * (1.0 - self.total_percentages[i] / max_pct);
-            if i > 0 {
-                svg.push(' ');
-            }
-            svg.push_str(&format!("{:.1},{:.1}", x, y));
-        }
-        svg.push_str(r##"" fill="none" stroke="#0000ff" stroke-width="2" />"##);
-
-        // Axes
-        svg.push_str(&format!(
-            r##"<line x1="{ml}" y1="{mt}" x2="{ml}" y2="{}" stroke="black" />"##,
-            mt + ph
-        ));
-        svg.push_str(&format!(
-            r##"<line x1="{ml}" y1="{}" x2="{}" y2="{}" stroke="black" />"##,
-            mt + ph,
-            ml + pw,
-            mt + ph
-        ));
-
-        // Y-axis ticks
-        let y_steps = 5;
-        for i in 0..=y_steps {
-            let frac = i as f64 / y_steps as f64;
-            let val = max_pct * frac;
-            let y = mt + ph * (1.0 - frac);
-            svg.push_str(&format!(
-                r##"<text x="{}" y="{}" text-anchor="end" dominant-baseline="middle" font-size="10">{}</text>"##,
-                ml - 5.0, y, format_pct_label(val)
-            ));
-        }
-
-        // X labels
-        for (i, label) in BIN_LABELS.iter().enumerate().take(n) {
-            let x = ml + (i as f64 + 0.5) / n as f64 * pw;
-            let y = mt + ph + 15.0;
-            svg.push_str(&format!(
-                r##"<text x="{x}" y="{y}" text-anchor="end" transform="rotate(-45 {x} {y})" font-size="9">{label}</text>"##
-            ));
-        }
-
-        // Title
-        svg.push_str(&format!(
-            r##"<text x="{}" y="18" text-anchor="middle" font-size="13" font-weight="bold">Sequence Duplication Levels [{:.2}% remaining after dedup]</text>"##,
-            width / 2.0, self.percent_different
-        ));
-
-        // Y axis label
-        svg.push_str(&format!(
-            r##"<text x="15" y="{}" text-anchor="middle" transform="rotate(-90 15 {})" font-size="11">% of sequences</text>"##,
-            mt + ph / 2.0,
-            mt + ph / 2.0
-        ));
-
-        // X axis label
-        svg.push_str(&format!(
-            r##"<text x="{}" y="{}" text-anchor="middle" font-size="11">Sequence Duplication Level</text>"##,
-            ml + pw / 2.0,
-            height - 5.0
-        ));
-
-        svg.push_str("</svg>");
-        svg
+        plot.axes(&mut svg);
+        plot.y_ticks(&mut svg, max_pct, format_pct_label);
+        plot.slot_labels(&mut svg, n, n, |i| BIN_LABELS[i].to_string());
+        plot.finish(
+            svg,
+            &format!(
+                "Sequence Duplication Levels [{:.2}% remaining after dedup]",
+                self.percent_different
+            ),
+            "% of sequences",
+            "Sequence Duplication Level",
+        )
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {

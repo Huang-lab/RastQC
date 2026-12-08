@@ -41,10 +41,6 @@ impl QCModule for ReadLengthN50 {
         "Read Length N50"
     }
 
-    fn key(&self) -> &str {
-        "read_length_n50"
-    }
-
     fn process_sequence(&mut self, seq: &Sequence) {
         let len = seq.len() as u64;
         self.lengths.push(len);
@@ -116,10 +112,6 @@ impl QCModule for ReadLengthN50 {
         text
     }
 
-    fn svg_chart(&self) -> String {
-        String::new()
-    }
-
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }
@@ -179,10 +171,6 @@ impl QualityStratifiedLength {
 impl QCModule for QualityStratifiedLength {
     fn name(&self) -> &str {
         "Quality Stratified Length"
-    }
-
-    fn key(&self) -> &str {
-        "quality_stratified_length"
     }
 
     fn process_sequence(&mut self, seq: &Sequence) {
@@ -257,10 +245,6 @@ impl QCModule for QualityStratifiedLength {
         text
     }
 
-    fn svg_chart(&self) -> String {
-        String::new()
-    }
-
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }
@@ -319,10 +303,6 @@ impl HomopolymerErrors {
 impl QCModule for HomopolymerErrors {
     fn name(&self) -> &str {
         "Homopolymer Content"
-    }
-
-    fn key(&self) -> &str {
-        "homopolymer"
     }
 
     fn process_sequence(&mut self, seq: &Sequence) {
@@ -398,9 +378,8 @@ impl QCModule for HomopolymerErrors {
         ));
         text.push_str("#Base\tRun Length\tCount\n");
 
-        for (bi, &label) in base_labels.iter().enumerate() {
-            for li in 0..20 {
-                let count = self.run_counts[bi][li];
+        for (&label, runs) in base_labels.iter().zip(&self.run_counts) {
+            for (li, &count) in runs.iter().enumerate() {
                 if count > 0 {
                     let run_len = li + 3;
                     text.push_str(&format!("{}\t{}\t{}\n", label, run_len, count));
@@ -423,10 +402,6 @@ impl QCModule for HomopolymerErrors {
         ));
         text.push_str(">>END_MODULE\n");
         text
-    }
-
-    fn svg_chart(&self) -> String {
-        String::new()
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {

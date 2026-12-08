@@ -52,33 +52,20 @@ impl BasicStats {
         self.total_sequences
     }
 
-    #[allow(dead_code)]
-    pub fn min_length(&self) -> usize {
+    /// Shortest read seen, or 0 before any read: the field holds a
+    /// `usize::MAX` sentinel until the first read lowers it.
+    fn min_length(&self) -> usize {
         if self.min_length == usize::MAX {
             0
         } else {
             self.min_length
         }
     }
-
-    #[allow(dead_code)]
-    pub fn max_length(&self) -> usize {
-        self.max_length
-    }
-
-    #[allow(dead_code)]
-    pub fn encoding(&self) -> Option<PhredEncoding> {
-        self.encoding
-    }
 }
 
 impl QCModule for BasicStats {
     fn name(&self) -> &str {
         "Basic Statistics"
-    }
-
-    fn key(&self) -> &str {
-        "basic_statistics"
     }
 
     fn wants_filtered_reads(&self) -> bool {
@@ -189,10 +176,6 @@ impl QCModule for BasicStats {
         )
     }
 
-    fn svg_chart(&self) -> String {
-        String::new()
-    }
-
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }
@@ -273,7 +256,7 @@ mod tests {
         m.process_sequence(&make_seq(b"ACTGACTG", b"IIIIIIII"));
         m.calculate_results(&config);
         assert_eq!(m.min_length(), 4);
-        assert_eq!(m.max_length(), 8);
+        assert_eq!(m.max_length, 8);
     }
 
     #[test]
@@ -282,7 +265,7 @@ mod tests {
         let config = default_config();
         m.process_sequence(&make_seq(b"ACTG", b"!@#$")); // lowest is '!' = 33
         m.calculate_results(&config);
-        assert_eq!(m.encoding(), Some(PhredEncoding::Sanger));
+        assert_eq!(m.encoding, Some(PhredEncoding::Sanger));
     }
 
     #[test]
@@ -315,8 +298,7 @@ mod tests {
             "filtered read must not count toward Total Sequences"
         );
         assert_eq!(
-            m.max_length(),
-            4,
+            m.max_length, 4,
             "filtered read's length must not affect the length range"
         );
         let text = m.text_data();
@@ -339,8 +321,7 @@ mod tests {
             "--nofilter must include filtered reads in Total Sequences"
         );
         assert_eq!(
-            m.max_length(),
-            8,
+            m.max_length, 8,
             "--nofilter must include filtered reads in the length range"
         );
     }

@@ -2,6 +2,11 @@ use crate::modules::{QCModule, QCResult};
 use crate::FileSummary;
 use std::io::Write;
 
+/// This build's version, for every output that names the tool. Taken from the
+/// manifest so a release bump cannot leave a report footer, the MultiQC JSON
+/// or the GUI page claiming an older version than `--version` prints.
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub fn generate_html_report(filename: &str, modules: &[Box<dyn QCModule>]) -> String {
     let mut html = String::with_capacity(64 * 1024);
 
@@ -72,11 +77,14 @@ pub fn generate_html_report(filename: &str, modules: &[Box<dyn QCModule>]) -> St
             }
         }
 
-        // For table-based modules (Basic Stats, Overrepresented Seqs, Kmer Content).
-        // Substitute the filename placeholder that BasicStats leaves in text_data().
-        let raw_text = module.text_data();
-        let text = raw_text.replacen("Filename\t{}", &format!("Filename\t{}", filename), 1);
+        // Table-based modules (Basic Stats, Overrepresented Seqs, Kmer Content)
+        // render their text data; chart modules have no use for it.
         if !module.has_chart() {
+            // Substitute the filename placeholder that BasicStats leaves in text_data().
+            let text =
+                module
+                    .text_data()
+                    .replacen("Filename\t{}", &format!("Filename\t{}", filename), 1);
             html.push_str(&text_data_to_html_table(&text));
         }
 
@@ -87,7 +95,9 @@ pub fn generate_html_report(filename: &str, modules: &[Box<dyn QCModule>]) -> St
 
     // Footer
     html.push_str("<div id=\"footer\">\n");
-    html.push_str("<p>Produced by <strong>RastQC</strong> v0.1.0</p>\n");
+    html.push_str(&format!(
+        "<p>Produced by <strong>RastQC</strong> v{VERSION}</p>\n"
+    ));
     html.push_str("</div>\n");
 
     html.push_str("</body>\n</html>");
@@ -164,7 +174,7 @@ pub fn generate_multiqc_json(filename: &str, modules: &[Box<dyn QCModule>]) -> S
         "report_metadata".to_string(),
         serde_json::json!({
             "tool": "RastQC",
-            "tool_version": "0.1.0",
+            "tool_version": VERSION,
             "filename": filename,
             "format_version": "1.0"
         }),
@@ -335,9 +345,9 @@ pub fn generate_summary_html(summaries: &[FileSummary]) -> String {
     html.push_str("</tbody>\n</table>\n</div>\n");
 
     // Footer
-    html.push_str(
-        "<div class=\"footer\"><p>Produced by <strong>RastQC</strong> v0.1.0</p></div>\n",
-    );
+    html.push_str(&format!(
+        "<div class=\"footer\"><p>Produced by <strong>RastQC</strong> v{VERSION}</p></div>\n"
+    ));
     html.push_str("</body>\n</html>");
     html
 }
@@ -392,7 +402,8 @@ fn abbreviate_module(name: &str) -> String {
     }
 }
 
-fn format_count(n: u64) -> String {
+/// A read count in short form: `950`, `12.3K`, `24.8M`.
+pub(crate) fn format_count(n: u64) -> String {
     if n >= 1_000_000 {
         format!("{:.1}M", n as f64 / 1_000_000.0)
     } else if n >= 1_000 {
@@ -402,11 +413,19 @@ fn format_count(n: u64) -> String {
     }
 }
 
+/// Escape the characters that are special in HTML text and attribute values.
 pub(crate) fn html_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 const CSS_STYLES: &str = r##"
@@ -552,3 +571,59 @@ tr:hover td.cell.fail { background: #fadbd8; }
     border-top: 1px solid #dee2e6;
 }
 "##;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::FastQCConfig;
+    use crate::modules::ModuleFactory;
+
+    fn default_modules() -> Vec<Box<dyn QCModule>> {
+        ModuleFactory::create_modules(&FastQCConfig::new(None, None, None, 7, false, 50).unwrap())
+    }
+
+    /// Every output that names the tool must name the version `--version`
+    /// prints. The footers and the MultiQC `tool_version` field used to be
+    /// literals that stayed at 0.1.0 through the 0.2.0 release.
+    #[test]
+    fn every_output_names_the_manifest_version() {
+        let version = env!("CARGO_PKG_VERSION");
+        let marker = format!("RastQC</strong> v{version}");
+        let modules = default_modules();
+
+        assert!(generate_html_report("a.fastq", &modules).contains(&marker));
+
+        let summary = FileSummary {
+            filename: "a.fastq".into(),
+            module_results: vec![("Basic Statistics".into(), QCResult::Pass)],
+            total_sequences: 1,
+            report_path: "a_fastqc.html".into(),
+            timing: None,
+        };
+        assert!(generate_summary_html(&[summary]).contains(&marker));
+
+        let json: serde_json::Value =
+            serde_json::from_str(&generate_multiqc_json("a.fastq", &modules)).unwrap();
+        assert_eq!(json["report_metadata"]["tool_version"], version);
+    }
+
+    #[test]
+    fn html_escape_covers_the_four_specials_exactly_once() {
+        assert_eq!(html_escape(r#"a&b<c>d"e"#), "a&amp;b&lt;c&gt;d&quot;e");
+        // Already-escaped text is escaped again rather than passed through.
+        assert_eq!(html_escape("&amp;"), "&amp;amp;");
+        assert_eq!(html_escape("plain"), "plain");
+        assert_eq!(html_escape(""), "");
+        assert_eq!(html_escape("日本語 <b>"), "日本語 &lt;b&gt;");
+    }
+
+    #[test]
+    fn format_count_switches_unit_at_each_thousand() {
+        assert_eq!(format_count(0), "0");
+        assert_eq!(format_count(999), "999");
+        assert_eq!(format_count(1_000), "1.0K");
+        assert_eq!(format_count(12_345), "12.3K");
+        assert_eq!(format_count(1_000_000), "1.0M");
+        assert_eq!(format_count(24_800_000), "24.8M");
+    }
+}

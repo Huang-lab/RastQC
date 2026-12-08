@@ -35,6 +35,71 @@ fn cleanup(dir: &PathBuf) {
 // Integration tests
 // ---------------------------------------------------------------------------
 
+/// Every chart module draws its SVG into the report: nine complete charts,
+/// each with its title and both axis titles. The read names carry an Illumina
+/// tile, so the per-tile heat map is drawn as well.
+#[test]
+fn test_html_report_draws_every_chart() {
+    let outdir = test_dir().join("every_chart");
+    let _ = fs::create_dir_all(&outdir);
+    let input = outdir.join("test.fastq");
+
+    let bases = ["ACGTTGCAAC", "GGATCCTAGG", "TTAACCGGTA", "CATGCATGCA"];
+    let records: Vec<(String, String, String)> = (0..60)
+        .map(|i| {
+            let seq = bases[i % 4].repeat(3);
+            let qual = "I".repeat(seq.len() - i % 5) + &"5".repeat(i % 5);
+            let name = format!(
+                "M01:100:FLOWCELL:1:{}:{}:{} 1:N:0:ATCACG",
+                1101 + i % 3,
+                1000 + i,
+                2000 + i
+            );
+            (name, seq, qual)
+        })
+        .collect();
+    let records: Vec<(&str, &str, &str)> = records
+        .iter()
+        .map(|(n, s, q)| (n.as_str(), s.as_str(), q.as_str()))
+        .collect();
+    write_fastq(&input, &records);
+
+    let output = Command::new(binary_path())
+        .args(["--nozip", "--quiet", "-o"])
+        .arg(&outdir)
+        .arg(&input)
+        .output()
+        .expect("Failed to run rastqc");
+    assert!(output.status.success(), "Exit code was not 0: {:?}", output);
+
+    let html = fs::read_to_string(outdir.join("test_fastqc.html")).unwrap();
+
+    for title in [
+        "Quality scores across all bases",
+        "Quality score distribution over all sequences",
+        "Sequence content across all bases",
+        "GC distribution over all sequences",
+        "N content across all bases",
+        "Distribution of sequence lengths over all sequences",
+        "Sequence Duplication Levels",
+        "Adapter Content",
+        "Quality per tile",
+    ] {
+        assert!(
+            html.contains(&format!(r#"font-weight="bold">{title}"#)),
+            "the report has no chart titled {title:?}"
+        );
+    }
+
+    // Each chart is a whole SVG with a y-axis title and an x-axis title.
+    assert_eq!(html.matches("<svg ").count(), 9);
+    assert_eq!(html.matches("</svg>").count(), 9);
+    assert_eq!(html.matches("rotate(-90 15 ").count(), 9);
+    assert_eq!(html.matches(r#"y="395" text-anchor="middle""#).count(), 9);
+
+    cleanup(&outdir);
+}
+
 #[test]
 fn test_single_file_nozip() {
     let outdir = test_dir().join("single_nozip");
@@ -665,6 +730,144 @@ fn test_nofilter_flag_controls_whether_filtered_reads_are_counted() {
     assert!(
         data.contains("Total Sequences\t2"),
         "--nofilter should include the filter-failed read: {data}"
+    );
+
+    cleanup(&outdir);
+}
+
+// ---------------------------------------------------------------------------
+// Nanopore readers: compiled only with the `fast5` / `pod5` / `nanopore`
+// features, so a default `cargo test` is unaffected.
+// ---------------------------------------------------------------------------
+
+/// The reads written by the Nanopore fixtures: (sequence, quality).
+#[cfg(any(feature = "hdf5", feature = "arrow"))]
+const NANOPORE_READS: [(&str, &str); 3] = [
+    ("ACGTACGTAC", "IIIIIIIIII"),
+    ("GGGGCCCCAA", "5555555555"),
+    ("TTTTAAAACCCCGGGG", "I5I5I5I5I5I5I5I5"),
+];
+
+/// Run the binary on one Nanopore file and return its `fastqc_data.txt`.
+///
+/// HDF5 file locking is switched off for the spawned reader. The fixture is
+/// written by this process, and any sibling test that spawns a child while the
+/// file is still open lets that child inherit the descriptor. The inherited
+/// descriptor keeps the writer's exclusive lock alive after the file is closed
+/// here, so a locking reader fails with "unable to lock file, errno = 35" on
+/// roughly two runs in three. The reader never needs the lock.
+#[cfg(any(feature = "hdf5", feature = "arrow"))]
+fn run_on_nanopore_file(outdir: &PathBuf, input: &PathBuf, stem: &str) -> String {
+    let output = Command::new(binary_path())
+        .env("HDF5_USE_FILE_LOCKING", "FALSE")
+        .args(["--quiet", "--extract", "-o"])
+        .arg(outdir)
+        .arg(input)
+        .output()
+        .expect("Failed to run rastqc");
+    assert!(
+        output.status.success(),
+        "rastqc failed on {}: {}",
+        input.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::read_to_string(outdir.join(format!("{stem}_fastqc/fastqc_data.txt"))).unwrap()
+}
+
+/// A Fast5 file is analyzed end to end: the binary opens it through the HDF5
+/// library, switches the long-read modules on by itself, and counts every
+/// read. The strings are stored as variable-length ASCII, the layout that
+/// reading as UTF-8 alone used to reject as "no basecalled sequences".
+#[cfg(feature = "hdf5")]
+#[test]
+fn test_fast5_input_end_to_end() {
+    use hdf5::types::VarLenAscii;
+
+    let outdir = test_dir().join("fast5_e2e");
+    let _ = fs::create_dir_all(&outdir);
+    let input = outdir.join("sample.fast5");
+    {
+        let file = hdf5::File::create(&input).unwrap();
+        for (i, (seq, qual)) in NANOPORE_READS.iter().enumerate() {
+            let group = file
+                .create_group(&format!(
+                    "read_{i}/Analyses/Basecall_1D_000/BaseCalled_template"
+                ))
+                .unwrap();
+            let fastq = VarLenAscii::from_ascii(&format!("@read_{i}\n{seq}\n+\n{qual}\n")).unwrap();
+            group
+                .new_dataset::<VarLenAscii>()
+                .shape(())
+                .create("Fastq")
+                .unwrap()
+                .write_scalar(&fastq)
+                .unwrap();
+        }
+    }
+
+    let data = run_on_nanopore_file(&outdir, &input, "sample");
+    assert!(
+        data.contains("Total Sequences\t3"),
+        "all three Fast5 reads must be counted: {data}"
+    );
+    assert!(
+        data.contains(">>Read Length N50"),
+        "a .fast5 input must auto-enable the long-read modules: {data}"
+    );
+
+    cleanup(&outdir);
+}
+
+/// A POD5 file (Arrow IPC with basecall columns) is analyzed end to end.
+#[cfg(feature = "arrow")]
+#[test]
+fn test_pod5_input_end_to_end() {
+    use arrow::array::{ArrayRef, StringArray};
+    use arrow::datatypes::{DataType, Field, Schema};
+    use arrow::ipc::writer::FileWriter;
+    use arrow::record_batch::RecordBatch;
+    use std::sync::Arc;
+
+    let outdir = test_dir().join("pod5_e2e");
+    let _ = fs::create_dir_all(&outdir);
+    let input = outdir.join("sample.pod5");
+    {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("read_id", DataType::Utf8, false),
+            Field::new("sequence", DataType::Utf8, false),
+            Field::new("quality", DataType::Utf8, false),
+        ]));
+        let column = |f: fn(&(&str, &str), usize) -> String| -> ArrayRef {
+            Arc::new(StringArray::from(
+                NANOPORE_READS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, r)| f(r, i))
+                    .collect::<Vec<_>>(),
+            ))
+        };
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                column(|_, i| format!("read_{i}")),
+                column(|r, _| r.0.to_string()),
+                column(|r, _| r.1.to_string()),
+            ],
+        )
+        .unwrap();
+        let mut writer = FileWriter::try_new(fs::File::create(&input).unwrap(), &schema).unwrap();
+        writer.write(&batch).unwrap();
+        writer.finish().unwrap();
+    }
+
+    let data = run_on_nanopore_file(&outdir, &input, "sample");
+    assert!(
+        data.contains("Total Sequences\t3"),
+        "all three POD5 reads must be counted: {data}"
+    );
+    assert!(
+        data.contains(">>Read Length N50"),
+        "a .pod5 input must auto-enable the long-read modules: {data}"
     );
 
     cleanup(&outdir);

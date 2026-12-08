@@ -1,10 +1,9 @@
 use crate::config::FastQCConfig;
 use crate::io::block::{self, BlockParseError, FastqBlockReader, RecordIter};
-use crate::io::fastq;
-use crate::io::{Sequence, SequenceReader};
+use crate::io::{open_decompressed, Sequence, SequenceReader};
 use crate::modules::{merge_module_sets, should_process, ModuleFactory, QCModule};
 use anyhow::Result;
-use crossbeam::channel;
+use crossbeam_channel as channel;
 use std::path::Path;
 use std::sync::Arc;
 use std::thread;
@@ -105,11 +104,11 @@ const LONG_READ_MEAN_LENGTH: usize = 1000;
 
 /// Whether the filename looks like a FASTQ (optionally compressed).
 fn is_fastq_name(lowercase_name: &str) -> bool {
-    ["fastq", "fq"].iter().any(|ext| {
-        lowercase_name.ends_with(&format!(".{ext}"))
-            || lowercase_name.ends_with(&format!(".{ext}.gz"))
-            || lowercase_name.ends_with(&format!(".{ext}.bz2"))
-    })
+    let stem = lowercase_name
+        .strip_suffix(".gz")
+        .or_else(|| lowercase_name.strip_suffix(".bz2"))
+        .unwrap_or(lowercase_name);
+    stem.ends_with(".fastq") || stem.ends_with(".fq")
 }
 
 /// Whether `path` can take the FASTQ block fast path.
@@ -158,7 +157,7 @@ fn process_fastq_blocks(
 
     let path_owned = path.to_path_buf();
     let reader_handle = thread::spawn(move || -> Result<()> {
-        let mut reader = FastqBlockReader::new(fastq::open_decompressed(&path_owned)?);
+        let mut reader = FastqBlockReader::new(open_decompressed(&path_owned)?);
         let mut pool: Vec<Vec<u8>> = Vec::new();
         loop {
             // Each block is held by two consumers, so the first return still
@@ -536,6 +535,34 @@ mod tests {
         // Detection is case-insensitive, matching the compression sniffing
         // the readers themselves do.
         assert_eq!(max_useful_workers(Path::new("s.FASTQ.GZ")), 4);
+    }
+
+    #[test]
+    fn is_fastq_name_accepts_every_fastq_spelling_and_compression() {
+        for name in [
+            "s.fastq",
+            "s.fq",
+            "s.fastq.gz",
+            "s.fq.gz",
+            "s.fastq.bz2",
+            "s.fq.bz2",
+            "a.b.fastq.gz",
+        ] {
+            assert!(is_fastq_name(name), "{name} is a FASTQ name");
+        }
+        for name in [
+            "s.fasta",
+            "s.fa.gz",
+            "s.bam",
+            "s.gz",
+            "s.fastq.zip",
+            "s.fastq.gz.gz",
+            "sfastq",
+            "s.fq.txt",
+            "",
+        ] {
+            assert!(!is_fastq_name(name), "{name} is not a FASTQ name");
+        }
     }
 
     #[test]

@@ -5,10 +5,10 @@ RastQC is a fast sequencing quality control tool. Use this skill to run QC on FA
 ## Installation
 
 ```bash
-# Install from GitHub (requires Rust 1.85+)
+# Install from GitHub (requires Rust 1.85.1+)
 cargo install --git https://github.com/Huang-lab/RastQC.git
 
-# With Nanopore Fast5/POD5 support
+# With Nanopore Fast5/POD5 support (links the system HDF5 library, 1.x or 2.x)
 cargo install --git https://github.com/Huang-lab/RastQC.git --features nanopore
 ```
 

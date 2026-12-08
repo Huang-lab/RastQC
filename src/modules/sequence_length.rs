@@ -1,3 +1,4 @@
+use super::chart::{polyline, Plot};
 use super::fasthash::FxBuildHasher;
 use super::{format_count_label, QCModule, QCResult};
 use crate::config::FastQCConfig;
@@ -61,10 +62,6 @@ impl SequenceLengthDist {
 impl QCModule for SequenceLengthDist {
     fn name(&self) -> &str {
         "Sequence Length Distribution"
-    }
-
-    fn key(&self) -> &str {
-        "sequence_length"
     }
 
     fn process_sequence(&mut self, seq: &Sequence) {
@@ -160,89 +157,29 @@ impl QCModule for SequenceLengthDist {
             return String::new();
         }
 
-        let width = 800.0_f64;
-        let height = 400.0_f64;
-        let ml = 60.0;
-        let mr = 20.0;
-        let mt = 30.0;
-        let mb = 80.0;
-        let pw = width - ml - mr;
-        let ph = height - mt - mb;
+        let plot = Plot::new(60.0, 80.0);
         let n = self.labels.len();
 
         let max_count = self.counts.iter().copied().fold(0.0_f64, f64::max).max(1.0);
 
-        let mut svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}" font-family="Arial, sans-serif" font-size="11">"##,
-            width, height
+        let mut svg = plot.open();
+        polyline(
+            &mut svg,
+            self.counts
+                .iter()
+                .enumerate()
+                .map(|(i, &count)| (plot.slot_x(i, n), plot.y(count / max_count))),
+            r##"stroke="#ff0000" stroke-width="1.5""##,
         );
-
-        svg.push_str(r##"<polyline points=""##);
-        for (i, &count) in self.counts.iter().enumerate() {
-            let x = ml + (i as f64 + 0.5) / n as f64 * pw;
-            let y = mt + ph * (1.0 - count / max_count);
-            if i > 0 {
-                svg.push(' ');
-            }
-            svg.push_str(&format!("{:.1},{:.1}", x, y));
-        }
-        svg.push_str(r##"" fill="none" stroke="#ff0000" stroke-width="1.5" />"##);
-
-        svg.push_str(&format!(
-            r##"<line x1="{ml}" y1="{mt}" x2="{ml}" y2="{}" stroke="black" />"##,
-            mt + ph
-        ));
-        svg.push_str(&format!(
-            r##"<line x1="{ml}" y1="{}" x2="{}" y2="{}" stroke="black" />"##,
-            mt + ph,
-            ml + pw,
-            mt + ph
-        ));
-
-        // Y-axis ticks
-        let y_steps = 5;
-        for i in 0..=y_steps {
-            let frac = i as f64 / y_steps as f64;
-            let val = max_count * frac;
-            let y = mt + ph * (1.0 - frac);
-            svg.push_str(&format!(
-                r##"<text x="{}" y="{}" text-anchor="end" dominant-baseline="middle" font-size="10">{}</text>"##,
-                ml - 5.0, y, format_count_label(val)
-            ));
-        }
-
-        // X labels
-        let step = (n / 15).max(1);
-        for i in (0..n).step_by(step) {
-            let x = ml + (i as f64 + 0.5) / n as f64 * pw;
-            let y = mt + ph + 15.0;
-            svg.push_str(&format!(
-                r##"<text x="{x}" y="{y}" text-anchor="end" transform="rotate(-45 {x} {y})" font-size="9">{}</text>"##,
-                self.labels[i]
-            ));
-        }
-
-        svg.push_str(&format!(
-            r##"<text x="{}" y="18" text-anchor="middle" font-size="13" font-weight="bold">Distribution of sequence lengths over all sequences</text>"##,
-            width / 2.0
-        ));
-
-        // Y axis label
-        svg.push_str(&format!(
-            r##"<text x="15" y="{}" text-anchor="middle" transform="rotate(-90 15 {})" font-size="11">Count</text>"##,
-            mt + ph / 2.0,
-            mt + ph / 2.0
-        ));
-
-        // X axis label
-        svg.push_str(&format!(
-            r##"<text x="{}" y="{}" text-anchor="middle" font-size="11">Sequence Length (bp)</text>"##,
-            ml + pw / 2.0,
-            height - 5.0
-        ));
-
-        svg.push_str("</svg>");
-        svg
+        plot.axes(&mut svg);
+        plot.y_ticks(&mut svg, max_count, format_count_label);
+        plot.slot_labels(&mut svg, n, 15, |i| self.labels[i].clone());
+        plot.finish(
+            svg,
+            "Distribution of sequence lengths over all sequences",
+            "Count",
+            "Sequence Length (bp)",
+        )
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {

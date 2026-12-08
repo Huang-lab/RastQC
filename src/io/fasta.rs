@@ -1,9 +1,6 @@
-use crate::io::Sequence;
+use crate::io::{open_decompressed, Sequence};
 use anyhow::Result;
-use bzip2::read::BzDecoder;
-use flate2::read::MultiGzDecoder;
-use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 pub struct FastaReader {
@@ -15,27 +12,9 @@ pub struct FastaReader {
 }
 
 impl FastaReader {
-    pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
-        let file = File::open(&path)?;
-        let path_ref = path.as_ref();
-        let name = path_ref
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase();
-
-        let reader: Box<dyn Read> = if name.ends_with(".gz") {
-            // Use MultiGzDecoder to fully decode multi-member gzip streams
-            // (pigz/bgzip output). See issue #3.
-            Box::new(MultiGzDecoder::new(file))
-        } else if name.ends_with(".bz2") {
-            Box::new(BzDecoder::new(file))
-        } else {
-            Box::new(file)
-        };
-
+    pub fn open(path: &Path) -> Result<Self> {
         Ok(FastaReader {
-            reader: Box::new(BufReader::new(reader)),
+            reader: Box::new(BufReader::new(open_decompressed(path)?)),
             header: None,
             line_scratch: Vec::new(),
         })

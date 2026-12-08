@@ -1,3 +1,4 @@
+use super::chart::{polyline, Plot};
 use super::{format_count_label, PhredEncoding, QCModule, QCResult};
 use crate::config::FastQCConfig;
 use crate::io::Sequence;
@@ -32,10 +33,6 @@ impl PerSequenceQuality {
 impl QCModule for PerSequenceQuality {
     fn name(&self) -> &str {
         "Per sequence quality scores"
-    }
-
-    fn key(&self) -> &str {
-        "quality_sequence"
     }
 
     fn process_sequence(&mut self, seq: &Sequence) {
@@ -125,101 +122,46 @@ impl QCModule for PerSequenceQuality {
             return String::new();
         }
 
-        let width = 800.0_f64;
-        let height = 400.0_f64;
-        let ml = 60.0;
-        let mr = 20.0;
-        let mt = 30.0;
-        let mb = 50.0;
-        let pw = width - ml - mr;
-        let ph = height - mt - mb;
+        let plot = Plot::new(60.0, 50.0);
 
         let max_count = self.counts.iter().copied().fold(0.0_f64, f64::max).max(1.0);
         let min_score = *self.scores.first().unwrap() as f64;
         let max_score = *self.scores.last().unwrap() as f64;
         let score_range = (max_score - min_score).max(1.0);
 
-        let mut svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}" font-family="Arial, sans-serif" font-size="11">"##,
-            width, height
+        let mut svg = plot.open();
+        polyline(
+            &mut svg,
+            self.scores
+                .iter()
+                .zip(&self.counts)
+                .map(|(&score, &count)| {
+                    (
+                        plot.x((score as f64 - min_score) / score_range),
+                        plot.y(count / max_count),
+                    )
+                }),
+            r##"stroke="#ff0000" stroke-width="2""##,
         );
-
-        // Line
-        svg.push_str(r##"<polyline points=""##);
-        for (i, &score) in self.scores.iter().enumerate() {
-            let x = ml + (score as f64 - min_score) / score_range * pw;
-            let y = mt + ph * (1.0 - self.counts[i] / max_count);
-            if i > 0 {
-                svg.push(' ');
-            }
-            svg.push_str(&format!("{:.1},{:.1}", x, y));
-        }
-        svg.push_str(r##"" fill="none" stroke="#ff0000" stroke-width="2" />"##);
-
-        // Axes
-        svg.push_str(&format!(
-            r##"<line x1="{ml}" y1="{mt}" x2="{ml}" y2="{}" stroke="black" />"##,
-            mt + ph
-        ));
-        svg.push_str(&format!(
-            r##"<line x1="{ml}" y1="{}" x2="{}" y2="{}" stroke="black" />"##,
-            mt + ph,
-            ml + pw,
-            mt + ph
-        ));
-
-        // Y-axis ticks
-        let y_steps = 5;
-        for i in 0..=y_steps {
-            let frac = i as f64 / y_steps as f64;
-            let val = max_count * frac;
-            let y = mt + ph * (1.0 - frac);
-            svg.push_str(&format!(
-                r##"<text x="{}" y="{}" text-anchor="end" dominant-baseline="middle" font-size="10">{}</text>"##,
-                ml - 5.0, y, format_count_label(val)
-            ));
-        }
+        plot.axes(&mut svg);
+        plot.y_ticks(&mut svg, max_count, format_count_label);
 
         // X-axis ticks
-        {
-            let step = ((max_score - min_score) / 10.0).max(1.0).ceil() as u32;
-            let mut v = (min_score as u32 / step) * step;
-            while v <= max_score as u32 {
-                if v >= min_score as u32 {
-                    let x = ml + (v as f64 - min_score) / score_range * pw;
-                    svg.push_str(&format!(
-                        r##"<text x="{}" y="{}" text-anchor="middle" font-size="10">{}</text>"##,
-                        x,
-                        mt + ph + 15.0,
-                        v
-                    ));
-                }
-                v += step;
+        let step = ((max_score - min_score) / 10.0).max(1.0).ceil() as u32;
+        let mut v = (min_score as u32 / step) * step;
+        while v <= max_score as u32 {
+            if v >= min_score as u32 {
+                plot.x_tick(&mut svg, plot.x((v as f64 - min_score) / score_range), v);
             }
+            v += step;
         }
 
-        // Title
-        svg.push_str(&format!(
-            r##"<text x="{}" y="18" text-anchor="middle" font-size="13" font-weight="bold">Quality score distribution over all sequences</text>"##,
-            width / 2.0
-        ));
-
-        // Y axis label
-        svg.push_str(&format!(
-            r##"<text x="15" y="{}" text-anchor="middle" transform="rotate(-90 15 {})" font-size="11">Count</text>"##,
-            mt + ph / 2.0,
-            mt + ph / 2.0
-        ));
-
-        // X axis label
-        svg.push_str(&format!(
-            r##"<text x="{}" y="{}" text-anchor="middle" font-size="11">Mean Sequence Quality (Phred Score)</text>"##,
-            ml + pw / 2.0,
-            height - 5.0
-        ));
-
-        svg.push_str("</svg>");
-        svg
+        plot.finish(
+            svg,
+            "Quality score distribution over all sequences",
+            "Count",
+            "Mean Sequence Quality (Phred Score)",
+        )
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
